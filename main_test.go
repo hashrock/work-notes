@@ -18,6 +18,12 @@ func TestTaskLifecycle(t *testing.T) {
 	must("new", "fix-login", "ログインを直す")
 	must("next", "fix-login", "PR 本文")
 	must("record", "fix-login", "simplify", "指摘 2 件を反映")
+	must("body", "fix-login", "セッション切れでログイン画面に戻らない")
+	must("todo", "fix-login", "再現テスト")
+	must("todo", "fix-login", "修正")
+	must("check", "fix-login", "1")
+	must("link", "fix-login", "owner/repo#12")
+	must("link", "fix-login", "owner/repo#12") // 重複は足さない
 	must("status", "fix-login", "done")
 
 	dir, _ := find(notes, "fix-login")
@@ -26,7 +32,9 @@ func TestTaskLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Title != "ログインを直す" || got.Next != "PR 本文" || got.Status != "done" ||
-		len(got.Records) != 1 || got.Records[0].What != "simplify" {
+		len(got.Records) != 1 || got.Records[0].What != "simplify" ||
+		got.Body == "" || len(got.Todos) != 2 || !got.Todos[0].Done || got.Todos[1].Done ||
+		len(got.Links) != 1 {
 		t.Fatalf("unexpected task: %+v", got)
 	}
 
@@ -44,6 +52,8 @@ func TestTaskLifecycle(t *testing.T) {
 		{"new", "fix-login", "重複"},
 		{"status", "fix-login", "waiting"},
 		{"next", "missing", "x"},
+		{"check", "fix-login", "3"},
+		{"check", "fix-login", "x"},
 	} {
 		if run(notes, args, now) == nil {
 			t.Errorf("%v: want error", args)

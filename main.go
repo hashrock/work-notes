@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"time"
 )
 
@@ -20,6 +21,10 @@ type Task struct {
 	Status  string   `json:"status"`
 	Next    string   `json:"next"`
 	Records []Record `json:"records"`
+	// カードとして出す中身。どれも省略できる
+	Body  string   `json:"body,omitempty"`
+	Todos []Todo   `json:"todos,omitempty"`
+	Links []string `json:"links,omitempty"`
 	// 付箋アプリなどが足した項目。CLI は読まずにそのまま書き戻す
 	raw map[string]json.RawMessage
 }
@@ -52,13 +57,19 @@ func (t Task) MarshalJSON() ([]byte, error) {
 	return json.Marshal(merged)
 }
 
+// やることの 1 行。カードのチェックリストになる
+type Todo struct {
+	Text string `json:"text"`
+	Done bool   `json:"done"`
+}
+
 type Record struct {
 	At   string `json:"at"`
 	What string `json:"what"`
 	Text string `json:"text"`
 }
 
-const usage = "usage: work-notes --skill | new <slug> <title> | path <slug> | next <slug> <text> | record <slug> <what> <text> | status <slug> <active|done|dropped> | ls"
+const usage = "usage: work-notes --skill | new <slug> <title> | path <slug> | next <slug> <text> | record <slug> <what> <text> | status <slug> <active|done|dropped> | body <slug> <text> | todo <slug> <text> | check <slug> <n> | link <slug> <target> | ls"
 
 func main() {
 	if err := run(notesDir(), os.Args[1:], time.Now()); err != nil {
@@ -80,7 +91,8 @@ func run(notes string, args []string, now time.Time) error {
 		return errors.New(usage)
 	}
 	cmd, args := args[0], args[1:]
-	want := map[string]int{"--skill": 0, "new": 2, "path": 1, "next": 2, "record": 3, "status": 2, "ls": 0}
+	want := map[string]int{"--skill": 0, "new": 2, "path": 1, "next": 2, "record": 3, "status": 2,
+		"body": 2, "todo": 2, "check": 2, "link": 2, "ls": 0}
 	n, ok := want[cmd]
 	if !ok || len(args) != n {
 		return errors.New(usage)
@@ -127,6 +139,32 @@ func run(notes string, args []string, now time.Time) error {
 				return nil
 			}
 			return fmt.Errorf("bad status: %s", args[1])
+		})
+	case "body":
+		return update(notes, args[0], func(t *Task) error { t.Body = args[1]; return nil })
+	case "todo":
+		return update(notes, args[0], func(t *Task) error {
+			t.Todos = append(t.Todos, Todo{Text: args[1]})
+			return nil
+		})
+	case "check":
+		return update(notes, args[0], func(t *Task) error {
+			n, err := strconv.Atoi(args[1])
+			if err != nil || n < 1 || n > len(t.Todos) {
+				return fmt.Errorf("bad todo number: %s (1..%d)", args[1], len(t.Todos))
+			}
+			t.Todos[n-1].Done = true
+			return nil
+		})
+	case "link":
+		return update(notes, args[0], func(t *Task) error {
+			for _, l := range t.Links {
+				if l == args[1] {
+					return nil
+				}
+			}
+			t.Links = append(t.Links, args[1])
+			return nil
 		})
 	default: // ls
 		paths, _ := filepath.Glob(filepath.Join(notes, "*", "task.json"))

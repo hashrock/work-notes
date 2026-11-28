@@ -11,7 +11,7 @@ description: 作業 1 件ごとに ~/work-notes へフォルダを作り、文�
 2. **品質の実施記録を残す**：エージェントレビュー、リファクタ、テスト点検、実機確認を、やったときに根拠付きで記録する。記録の無いものはやっていないとみなす
 3. **コンテキストをエージェント間で共有する**：引き継ぐときは会話ではなくフォルダを渡す。受け取った側は `context.md` から読む
 4. **成果物をローカルに置く**：PR 本文、図、スクリーンショット、レビュー用 HTML、実験はこのフォルダに置く。外に出すのは人間が OK を出してから
-5. **ダッシュボードに現状を同期する**：`task.json` を付箋アプリ（カンバン）が表示する。段階が進んだら `next` を書き換える。fusen のノートには `fusen set <ノート> --link "$(work-notes path <slug>)"` でフォルダをリンクすると、status・next・記録のバッジがノートに出る
+5. **ダッシュボードに現状を同期する**：`task.json` 1 つがカード 1 枚になる。付箋アプリ fusen のボードに `fusen add --card "$(work-notes path <slug>)"` で置くと、title・status・body・todos・next・記録・links がカードに出て、CLI で書き換えるたびに追従する。段階が進んだら `next` を、やることが決まったら `todo` を、PR を出したら `link` を更新する
 
 ## CLI
 
@@ -24,6 +24,10 @@ description: 作業 1 件ごとに ~/work-notes へフォルダを作り、文�
 | `work-notes next <slug> <text>`                    | 次にやること（待っているなら何を待っているか）を 1 行で書き換える                    |
 | `work-notes record <slug> <what> <text>`           | 品質の実施記録を足す。`what` は `review` `simplify` `test` `check` `understood` など |
 | `work-notes status <slug> <active\|done\|dropped>` | 状態を変える                                                                         |
+| `work-notes body <slug> <text>`                    | カードの本文（何の件か・今どうなっているかを 2〜3 行）を書き換える                   |
+| `work-notes todo <slug> <text>`                    | やることを 1 行足す。カードのチェックリストになる                                    |
+| `work-notes check <slug> <n>`                      | n 番目（1 から）のやることを済みにする                                               |
+| `work-notes link <slug> <target>`                  | 関連先を足す。PR・Issue（`owner/repo#12` か URL）、URL、`herdr:<ターミナル名>`        |
 | `work-notes ls`                                    | 進行中の件を一覧する                                                                 |
 
 `understood`（人間が自分の言葉で説明できる）は人間だけが記録する。エージェントは付けない。
@@ -32,7 +36,7 @@ description: 作業 1 件ごとに ~/work-notes へフォルダを作り、文�
 
 ```
 ~/work-notes/YYYY-MM-DD-<slug>/     他人の PR のレビューは review-<repo>-pr<番号>
-  ├ task.json    { title, status, next, records }  ← CLI が書く
+  ├ task.json    { title, status, next, records, body, todos, links }  ← CLI が書く。カード 1 枚
   ├ context.md   背景・要求・決定事項・出典。調査の結論
   └ ...          ほかはエージェントが判断して作る
 ```
