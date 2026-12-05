@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -25,6 +28,10 @@ type Task struct {
 	Body  string   `json:"body,omitempty"`
 	Todos []Todo   `json:"todos,omitempty"`
 	Links []string `json:"links,omitempty"`
+	// 期限と作業するリポジトリ。日付は yyyy-MM-dd（ローカルの日付）
+	Due     string `json:"due,omitempty"`
+	Start   string `json:"start,omitempty"`
+	Project string `json:"project,omitempty"`
 	// 付箋アプリなどが足した項目。CLI は読まずにそのまま書き戻す
 	raw map[string]json.RawMessage
 }
@@ -35,7 +42,16 @@ func (t *Task) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, (*plainTask)(t)); err != nil {
 		return err
 	}
-	return json.Unmarshal(b, &t.raw)
+	if err := json.Unmarshal(b, &t.raw); err != nil {
+		return err
+	}
+	// 既知の項目は raw に残さない。omitempty の項目を空にしたとき古い値が書き戻されないように
+	pt := reflect.TypeFor[plainTask]()
+	for i := range pt.NumField() {
+		name, _, _ := strings.Cut(pt.Field(i).Tag.Get("json"), ",")
+		delete(t.raw, name)
+	}
+	return nil
 }
 
 func (t Task) MarshalJSON() ([]byte, error) {
@@ -69,7 +85,7 @@ type Record struct {
 	Text string `json:"text"`
 }
 
-const usage = "usage: work-notes --skill | new <slug> <title> | path <slug> | next <slug> <text> | record <slug> <what> <text> | status <slug> <active|done|dropped> | body <slug> <text> | todo <slug> <text> | check <slug> <n> | link <slug> <target> | ls"
+const usage = "usage: work-notes --skill | new <slug> <title> | path <slug> | next <slug> <text> | record <slug> <what> <text> | status <slug> <planned|active|done|dropped> | due <slug> <date|false> [--start <date>] | project <slug> <dir|false> | body <slug> <text> | todo <slug> <text> | check <slug> <n> | link <slug> <target> | ls"
 
 func main() {
 	if err := run(notesDir(), os.Args[1:], time.Now()); err != nil {
@@ -92,8 +108,12 @@ func run(notes string, args []string, now time.Time) error {
 	}
 	cmd, args := args[0], args[1:]
 	want := map[string]int{"--skill": 0, "new": 2, "path": 1, "next": 2, "record": 3, "status": 2,
-		"body": 2, "todo": 2, "check": 2, "link": 2, "ls": 0}
+		"body": 2, "todo": 2, "check": 2, "link": 2, "project": 2, "ls": 0}
 	n, ok := want[cmd]
+	if cmd == "due" {
+		ok = len(args) == 2 || len(args) == 4 && args[2] == "--start"
+		n = len(args)
+	}
 	if !ok || len(args) != n {
 		return errors.New(usage)
 	}
@@ -134,7 +154,7 @@ func run(notes string, args []string, now time.Time) error {
 	case "status":
 		return update(notes, args[0], func(t *Task) error {
 			switch args[1] {
-			case "active", "done", "dropped":
+			case "planned", "active", "done", "dropped":
 				t.Status = args[1]
 				return nil
 			}
@@ -166,16 +186,118 @@ func run(notes string, args []string, now time.Time) error {
 			t.Links = append(t.Links, args[1])
 			return nil
 		})
+	case "due":
+		if args[1] == "false" {
+			return update(notes, args[0], func(t *Task) error { t.Due, t.Start = "", ""; return nil })
+		}
+		due, err := parseDate(args[1], now)
+		if err != nil {
+			return err
+		}
+		start := now.Format(dateLayout)
+		if len(args) == 4 {
+			if start, err = parseDate(args[3], now); err != nil {
+				return err
+			}
+		}
+		// 着手予定日は期限より後にしない（fusen と同じ）
+		return update(notes, args[0], func(t *Task) error { t.Due, t.Start = due, min(start, due); return nil })
+	case "project":
+		if args[1] == "false" {
+			return update(notes, args[0], func(t *Task) error { t.Project = ""; return nil })
+		}
+		dir, err := projectPath(args[1])
+		if err != nil {
+			return err
+		}
+		return update(notes, args[0], func(t *Task) error { t.Project = dir; return nil })
 	default: // ls
 		paths, _ := filepath.Glob(filepath.Join(notes, "*", "task.json"))
 		sort.Strings(paths)
 		for _, p := range paths {
-			if t, err := load(filepath.Dir(p)); err == nil && t.Status == "active" {
-				fmt.Printf("%s\t%s\t%s\n", filepath.Base(filepath.Dir(p)), t.Title, t.Next)
+			if t, err := load(filepath.Dir(p)); err == nil && (t.Status == "active" || t.Status == "planned") {
+				fmt.Printf("%s\t%s\t%s\t%s\t%s\n", filepath.Base(filepath.Dir(p)), t.Status, dueLabel(t, now), t.Title, t.Next)
 			}
 		}
 		return nil
 	}
+}
+
+const dateLayout = "2006-01-02"
+
+// 日付の入力を yyyy-MM-dd にする。fusen の Deadline.parse と同じものを受け付ける:
+// 2026-12-20 / 2026/12/20 / 12/20 / 12-20 / +7（7 日後）/ today / 今日 / tomorrow / 明日。
+// 年を省いて半年以上前になるなら来年とみなす。
+func parseDate(input string, now time.Time) (string, error) {
+	s := strings.ToLower(strings.TrimSpace(input))
+	base := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	switch s {
+	case "today", "今日":
+		return base.Format(dateLayout), nil
+	case "tomorrow", "明日":
+		return base.AddDate(0, 0, 1).Format(dateLayout), nil
+	}
+	if rest, ok := strings.CutPrefix(s, "+"); ok {
+		if n, err := strconv.Atoi(rest); err == nil {
+			return base.AddDate(0, 0, n).Format(dateLayout), nil
+		}
+	}
+	bad := fmt.Errorf("bad date: %s (2026-12-20, 12/20, +7, today)", input)
+	var n []int
+	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == '-' || r == '/' || r == '.' }) {
+		v, err := strconv.Atoi(f)
+		if err != nil {
+			return "", bad
+		}
+		n = append(n, v)
+	}
+	noYear := len(n) == 2
+	if noYear {
+		n = append([]int{base.Year()}, n...)
+	} else if len(n) != 3 {
+		return "", bad
+	}
+	d := time.Date(n[0], time.Month(n[1]), n[2], 0, 0, 0, 0, time.Local)
+	if n[1] < 1 || n[1] > 12 || d.Day() != n[2] {
+		return "", bad
+	}
+	if noYear && d.Before(base.AddDate(0, -6, 0)) {
+		d = d.AddDate(1, 0, 0)
+	}
+	return d.Format(dateLayout), nil
+}
+
+// ls の期限の欄。期限が無ければ "-"
+func dueLabel(t Task, now time.Time) string {
+	due, err := time.ParseInLocation(dateLayout, t.Due, time.Local)
+	if err != nil {
+		return "-"
+	}
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	switch left := int(math.Round(due.Sub(today).Hours() / 24)); {
+	case left < 0:
+		return fmt.Sprintf("%s(%d日超過)", t.Due, -left)
+	case left == 0:
+		return t.Due + "(今日まで)"
+	default:
+		return fmt.Sprintf("%s(あと%d日)", t.Due, left)
+	}
+}
+
+// プロジェクトのフォルダを絶対パスにして、ホーム以下なら ~ で短くする（fusen と同じ形）
+func projectPath(dir string) (string, error) {
+	home, _ := os.UserHomeDir()
+	if dir == "~" || strings.HasPrefix(dir, "~/") {
+		dir = filepath.Join(home, dir[1:])
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	if home != "" && (abs == home || strings.HasPrefix(abs, home+string(filepath.Separator))) {
+		return "~" + abs[len(home):], nil
+	}
+	return abs, nil
 }
 
 // 同じ slug が複数あれば最新の日付のフォルダを返す。

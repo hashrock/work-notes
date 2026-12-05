@@ -23,12 +23,14 @@ description: 作業 1 件ごとに ~/work-notes へフォルダを作り、文�
 | `work-notes path <slug>`                           | フォルダのパスを出す。成果物の置き場所、引き継ぎ先に渡す場所                         |
 | `work-notes next <slug> <text>`                    | 次にやること（待っているなら何を待っているか）を 1 行で書き換える                    |
 | `work-notes record <slug> <what> <text>`           | 品質の実施記録を足す。`what` は `review` `simplify` `test` `check` `understood` など |
-| `work-notes status <slug> <active\|done\|dropped>` | 状態を変える                                                                         |
+| `work-notes status <slug> <planned\|active\|done\|dropped>` | 状態を変える。`planned` は未着手で、着手したら `active` にする             |
 | `work-notes body <slug> <text>`                    | カードの本文（何の件か・今どうなっているかを 2〜3 行）を書き換える                   |
 | `work-notes todo <slug> <text>`                    | やることを 1 行足す。カードのチェックリストになる                                    |
 | `work-notes check <slug> <n>`                      | n 番目（1 から）のやることを済みにする                                               |
 | `work-notes link <slug> <target>`                  | 関連先を足す。PR・Issue（`owner/repo#12` か URL）、URL、`herdr:<ターミナル名>`        |
-| `work-notes ls`                                    | 進行中の件を一覧する                                                                 |
+| `work-notes due <slug> <日付\|false> [--start <日付>]` | 期限（完了予定日）と着手予定日を付ける。`--start` を省くと今日。`false` で外す。日付は `2026-12-20` `12/20` `+7` `today` `明日` |
+| `work-notes project <slug> <dir\|false>`           | 作業するリポジトリのフォルダを紐付ける。`false` で外す                               |
+| `work-notes ls`                                    | 進行中（`active`）と未着手（`planned`）の件を、状態・期限付きで一覧する              |
 
 `understood`（人間が自分の言葉で説明できる）は人間だけが記録する。エージェントは付けない。
 
@@ -36,7 +38,7 @@ description: 作業 1 件ごとに ~/work-notes へフォルダを作り、文�
 
 ```
 ~/work-notes/YYYY-MM-DD-<slug>/     他人の PR のレビューは review-<repo>-pr<番号>
-  ├ task.json    { title, status, next, records, body, todos, links }  ← CLI が書く。カード 1 枚
+  ├ task.json    { title, status, next, records, body, todos, links, due, start, project }  ← CLI が書く。カード 1 枚
   ├ context.md   背景・要求・決定事項・出典。調査の結論
   └ ...          ほかはエージェントが判断して作る
 ```
